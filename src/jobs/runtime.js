@@ -245,19 +245,21 @@ function createRecordingLogger(logger, driver, envelope, attempt) {
   }
 
   function recordJobSpan(event, metadata) {
-    if (event !== 'trace.span.finished' || !metadata?.span)
-      return;
+    if (event !== 'trace.span.finished' || !metadata?.span || !driver.recordSpan)
+      return false;
 
-    driver.recordSpan?.(envelope, {
+    driver.recordSpan(envelope, {
       ...metadata.span,
       requestId: metadata.requestId,
       route: metadata.route
     }, { attempt })?.catch?.(() => {});
+    return true;
   }
 
   function record(level, event, metadata = {}) {
-    recordJobLog(level, event, metadata);
-    recordJobSpan(event, metadata);
+    if (!recordJobSpan(event, metadata))
+      recordJobLog(level, event, metadata);
+
     logger[level]?.(event, metadata);
   }
 
