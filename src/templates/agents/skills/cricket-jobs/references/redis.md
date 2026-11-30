@@ -29,3 +29,7 @@ Set `queues.redis.completedEvidenceTtlSeconds` on workers to expire logs and
 spans after successful completion. The default keeps both until full cleanup.
 The setting leaves failed or unfinished jobs, lifecycle events, and the ledger
 available for their usual retention window.
+
+When removing finished cron jobs soon after they run, configure
+`queues.redis.finishedScheduleSlotTtlSeconds` on the runtime doing cleanup.
+The slot marker can outlive the finished job and block duplicate scheduling.

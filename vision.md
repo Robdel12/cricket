@@ -326,7 +326,8 @@ effects. The Redis driver retains envelopes, run state, events, attempt evidence
 schedule-slot ownership after completion or failure. Apps can expire logs and
 spans sooner after successful completion. Keep recovery evidence for unfinished
 work and full diagnostics for failures. Apps own retention windows and schedule
-cleanup. Cricket owns a safe removal capability that
+cleanup. Short-lived cron slot markers can keep schedulers from duplicating a
+run when an app removes the finished records promptly. Cricket owns a safe removal capability that
 accepts finished job IDs, verifies their status, and removes its internal Redis
 records without exposing key shapes.
 

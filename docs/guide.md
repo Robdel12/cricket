@@ -1361,6 +1361,9 @@ Keep product data in your own tables and prune finished job history with `jobs.r
 For shorter-lived logs and spans from successful jobs, set `queues.redis.completedEvidenceTtlSeconds`
 on the worker. The clock starts at successful completion. Failed and unfinished jobs keep their
 diagnostics, and full record cleanup still applies.
+If you remove finished cron jobs soon after they run, set `queues.redis.finishedScheduleSlotTtlSeconds`
+on the runtime performing cleanup. The small slot marker can then outlive the job so another
+scheduler cannot materialize the same slot during that window.
 
 ## Follow a request
 
