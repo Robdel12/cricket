@@ -322,6 +322,7 @@ export let removeFinishedScript = `
 ${keyFunction}
 local id = ARGV[1]
 local prefix = ARGV[2]
+local finished_slot_ttl = ARGV[3]
 local envelope_json = redis.call('GET', KEYS[1])
 local status = redis.call('HGET', KEYS[2], 'status')
 
@@ -358,7 +359,11 @@ end
 if envelope.scheduleKey and envelope.scheduledFor then
   local slot_key = cricket_key(prefix, 'schedule', 'slot', envelope.scheduleKey .. ':' .. envelope.scheduledFor)
   if redis.call('GET', slot_key) == id then
-    redis.call('DEL', slot_key)
+    if finished_slot_ttl == '0' then
+      redis.call('DEL', slot_key)
+    else
+      redis.call('EXPIRE', slot_key, finished_slot_ttl)
+    end
   end
 end
 

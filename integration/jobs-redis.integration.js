@@ -1129,6 +1129,41 @@ describe('Cricket jobs: real Redis', () => {
     }
   });
 
+  it('keeps a short-lived cron slot marker after purging the finished job', async () => {
+    let prefix = testPrefix('finished-slot-ttl');
+    let admin = await createRedisSocketClient(redisUrl);
+    let job = reportJob();
+    let worker = await startCricketWorker(defineManualTestApp(), {
+      jobs: [job],
+      queues: { redis: { url: redisUrl, prefix, finishedScheduleSlotTtlSeconds: 60 } }
+    });
+
+    try {
+      let scheduledFor = '2026-07-10T05:00:00.000Z';
+      let slotId = `daily_report:${scheduledFor}`;
+      let envelope = worker.jobs.plan(job, {
+        reportId: 'report_finished_slot',
+        accountId: 'account_finished_slot'
+      }, {
+        scheduleKey: 'daily_report',
+        scheduledFor
+      });
+      await worker.driver.materializeSchedule(envelope, { slotId });
+      await worker.drain();
+      assert.deepEqual((await worker.jobs.removeFinished([envelope.id])).removed, [envelope.id]);
+      assert.equal(await admin.command('EXISTS', ...jobRecordKeys(prefix, envelope.id)), 0);
+      let slotKey = `${prefix}:schedule:slot:${slotId}`;
+      let ttl = await admin.command('TTL', slotKey);
+      assert.ok(ttl > 0 && ttl <= 60);
+      assert.equal((await worker.driver.materializeSchedule(envelope, { slotId })).enqueued, false);
+      await admin.command('EXPIREAT', slotKey, 1);
+      assert.equal((await worker.driver.materializeSchedule(envelope, { slotId })).enqueued, true);
+    } finally {
+      await worker.cleanup();
+      await admin.quit();
+    }
+  });
+
   it('expires successful-job logs and spans while keeping the result and failure evidence', async () => {
     let prefix = testPrefix('completed-evidence-ttl');
     let admin = await createRedisSocketClient(redisUrl);
