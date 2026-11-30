@@ -1129,6 +1129,63 @@ describe('Cricket jobs: real Redis', () => {
     }
   });
 
+  it('expires successful-job logs and spans while keeping the result and failure evidence', async () => {
+    let prefix = testPrefix('completed-evidence-ttl');
+    let admin = await createRedisSocketClient(redisUrl);
+    let job = defineJob({
+      name: 'reports.retainEvidence',
+      input: z.object({ fail: z.boolean() }),
+      queue: redisQueue({ name: 'reports' }),
+      async run({ input, logger, trace }) {
+        return await trace.span('render report', () => {
+          logger.info('report.rendering');
+          if (input.fail)
+            throw new Error('report render failed');
+
+          return { rendered: true };
+        });
+      }
+    });
+    let worker = await startCricketWorker(defineManualTestApp({ logger() {} }), {
+      jobs: [job],
+      queues: {
+        redis: { url: redisUrl, prefix, completedEvidenceTtlSeconds: 60 }
+      }
+    });
+
+    try {
+      let { envelope: completed } = await worker.jobs.enqueue(job, { fail: false });
+      let { envelope: failed } = await worker.jobs.enqueue(job, { fail: true });
+
+      await worker.drain({ throwOnError: false });
+
+      let successLogs = await admin.command('LRANGE', `${prefix}:logs:${completed.id}`, 0, -1);
+      let successSpans = await admin.command('LRANGE', `${prefix}:spans:${completed.id}`, 0, -1);
+      assert.ok(successLogs.some(value => JSON.parse(value).event === 'report.rendering'));
+      assert.ok(successSpans.some(value => JSON.parse(value).name === 'render report'));
+      assert.ok(successLogs.every(value => JSON.parse(value).event !== 'trace.span.finished'));
+
+      for (let type of ['logs', 'spans']) {
+        let key = `${prefix}:${type}:${completed.id}`;
+        let ttl = await admin.command('TTL', key);
+        assert.ok(ttl > 0 && ttl <= 60);
+        assert.equal(await admin.command('TTL', `${prefix}:${type}:${failed.id}`), -1);
+        await admin.command('EXPIREAT', key, 1);
+      }
+
+      assert.equal(await admin.command('HGET', `${prefix}:run:${completed.id}`, 'result'), '{"rendered":true}');
+      assert.equal(await admin.command('TTL', `${prefix}:events:${completed.id}`), -1);
+      assert.deepEqual(await worker.jobs.removeFinished([completed.id, failed.id]), {
+        removed: [completed.id, failed.id],
+        missing: [],
+        skipped: []
+      });
+    } finally {
+      await worker.cleanup();
+      await admin.quit();
+    }
+  });
+
   it('keeps unfinished Redis jobs when finished-job cleanup runs', async () => {
     let drivers = await createDrivers('keep-unfinished');
     let admin = await createRedisSocketClient(redisUrl);

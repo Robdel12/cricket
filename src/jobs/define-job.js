@@ -241,7 +241,10 @@ export function isJobContract(value) {
  * }
  * ```
  *
- * It's execution history, not product state, so keep your real data in your own tables. You decide how long to keep history. Clean it up with `jobs.removeFinished(ids)`.
+ * Keep product data in your own tables and prune finished job history with `jobs.removeFinished(ids)`.
+ * For shorter-lived logs and spans from successful jobs, set `queues.redis.completedEvidenceTtlSeconds`
+ * on the worker. The clock starts at successful completion. Failed and unfinished jobs keep their
+ * diagnostics, and full record cleanup still applies.
  */
 /**
  * Define a Cricket background job contract.

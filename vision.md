@@ -323,8 +323,10 @@ materialization are atomic. Each attempt owns Cricket's lease, evidence, retry,
 and settlement writes. Cricket rejects stale coordination updates to those
 fields. Apps still own idempotency or attempt-awareness for product-side
 effects. The Redis driver retains envelopes, run state, events, attempt evidence, and
-schedule-slot ownership after completion or failure. Apps own retention
-windows and schedule cleanup. Cricket owns a safe removal capability that
+schedule-slot ownership after completion or failure. Apps can expire logs and
+spans sooner after successful completion. Keep recovery evidence for unfinished
+work and full diagnostics for failures. Apps own retention windows and schedule
+cleanup. Cricket owns a safe removal capability that
 accepts finished job IDs, verifies their status, and removes its internal Redis
 records without exposing key shapes.
 

@@ -220,6 +220,7 @@ local value_json = ARGV[5]
 local event_json = ARGV[6]
 local has_duplicate = ARGV[7] == '1'
 local allow_expired_lease = ARGV[8] == '1'
+local completed_evidence_ttl = ARGV[9]
 
 if not cricket_take_attempt(KEYS[1], KEYS[2], KEYS[3], id, attempt, allow_expired_lease) then
   return 0
@@ -233,6 +234,12 @@ if has_duplicate and redis.call('GET', KEYS[5]) == id then
 end
 
 redis.call('RPUSH', KEYS[4], event_json)
+
+if status == 'completed' and completed_evidence_ttl ~= '0' then
+  redis.call('EXPIRE', KEYS[6], completed_evidence_ttl)
+  redis.call('EXPIRE', KEYS[7], completed_evidence_ttl)
+end
+
 return 1
 `;
 

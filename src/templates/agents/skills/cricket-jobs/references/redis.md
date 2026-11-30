@@ -24,3 +24,8 @@ Redis keeps finished job records. Pick a retention cutoff, then call
 `jobs.removeFinished(ids)` in batches. Recheck the status and cutoff before
 deleting ledger rows for IDs returned as `removed` or `missing`. Use the job
 API for cleanup so the app does not depend on Redis key names.
+
+Set `queues.redis.completedEvidenceTtlSeconds` on workers to expire logs and
+spans after successful completion. The default keeps both until full cleanup.
+The setting leaves failed or unfinished jobs, lifecycle events, and the ledger
+available for their usual retention window.
