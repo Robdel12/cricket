@@ -1010,13 +1010,15 @@ The file includes every route you registered. Read through it before you share i
 
 ## Share domains with plugins
 
-Got a feature several apps need, like an admin panel or a support tool? Put its domains in a package and share them as a plugin.
-
-The trick is that the plugin doesn't touch your tables. It says what data it needs, and each app supplies that data from its own services.
+Put domains that several apps use in a package and share them as a plugin.
+Each app registers the plugin and supplies any services it needs.
 
 ### Write the plugin
 
-A plugin is a name, a schema, and some domains. The schema lists the service methods the plugin calls, with Zod input and output for each.
+Use `defineCricketPlugin` with a name and one or more named domains. Use the
+optional `schema` field to declare the app service methods your domains call.
+With `definePluginSchema`, give each method a Zod schema for its input and
+its return value.
 
 ```js
 import { defineCricketPlugin, definePluginSchema, z } from '@robdel12/cricket';
@@ -1046,9 +1048,13 @@ Keep `@robdel12/cricket` as a peer dependency so the plugin and app share one co
 
 ### Use it in an app
 
-Add the plugin to `plugins`, then supply the methods it needs from your own data:
+Import the plugin and add it to `defineCricketApp({ plugins: [...] })`. Cricket
+loads the app's domains first, then adds plugin domains in registration order.
+Here, the app's `listUsers` method maps its own account data to the plugin's
+expected shape.
 
 ```js
+import { defineCricketApp } from '@robdel12/cricket';
 import { superAdminPlugin } from '@acme/super-admin';
 
 export let app = defineCricketApp({
@@ -1072,11 +1078,17 @@ export let app = defineCricketApp({
 });
 ```
 
-Cricket checks at startup that every method exists, and it validates the input and output of each call. Plugin routes show up in `inspect` and OpenAPI like your own.
+Cricket checks at runtime setup that the methods named in the plugin schema
+exist. Each call passes one validated input value to the app method. Cricket
+awaits the result and validates it before returning it to the caller. Plugin
+routes show up in `cricket inspect` and OpenAPI alongside app routes.
 
 ### What stays with the app
 
-Plugins only add domains. They can't add middleware, run migrations, or decide who's allowed in. Your app owns auth, policy, and tables, including migrations for any model a plugin brings along. Shipping a UI too? Export it from a separate package entry and load it through your frontend build.
+The app owns middleware, access policy, and tables, including migrations for
+any models a plugin contributes. Plugin rules can call app services to check
+access. If the package also ships UI or styles, export them separately and
+import them through the app's frontend build.
 
 See the [plugin composition example](../examples/plugin-composition/app.js) for a full app with [its plugin](../examples/plugin-composition/plugin.js).
 
