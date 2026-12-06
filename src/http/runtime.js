@@ -22,6 +22,7 @@ import { resolveLogger } from '../logger.js';
 import { normalizeObservability } from '../observability.js';
 import { assertKnownOptions } from '../options.js';
 import { createDatabaseConnection } from '../persistence/database.js';
+import { createDatabaseObservation } from '../persistence/observability.js';
 import { bindPluginServices } from '../plugin.js';
 import { applyRules } from '../rule.js';
 import {
@@ -660,7 +661,8 @@ function writeObservedResponse(writer, response, {
   timing,
   maxBodyBytes,
   declineRequestBody,
-  skipRequestDrain
+  skipRequestDrain,
+  finishDatabase
 }) {
   let onTerminal = createResponseTerminalObserver({
     logger,
@@ -669,6 +671,7 @@ function writeObservedResponse(writer, response, {
     requestId,
     route,
     timing,
+    finishDatabase,
     response: () => safeResponseSnapshot(response, {
       method: request.method
     })
@@ -711,6 +714,7 @@ function createResponseTerminalObserver({
   requestId,
   route,
   timing,
+  finishDatabase,
   response
 }) {
   return async kind => {
@@ -723,6 +727,8 @@ function createResponseTerminalObserver({
       terminal: true,
       timings: timing?.snapshot(finished ? 'finishMs' : 'closeMs')
     };
+    let database = finishDatabase?.();
+    if (database) event.database = database;
     logRuntimeEvent(logger, finished ? 'info' : 'warn', `http.response.${kind}`, event);
     await replay?.emit({ ...event, type: `response.${kind}` });
   };
@@ -799,6 +805,7 @@ function createRuntimeHandler({
   middleware,
   protocolHosts,
   requests,
+  databaseObservation,
   fetchShutdownSignal
 }) {
   let closingConnections = new WeakMap();
@@ -889,6 +896,7 @@ function createRuntimeHandler({
       response = responseWithDefaultHeaders(response, defaultResponseHeaders);
       writeObservedResponse(writer, response, {
         ...observation,
+        finishDatabase: completionContext.finishDatabase,
         maxBodyBytes: maxBodyBytesFor(routeEndpoint),
         declineRequestBody,
         skipRequestDrain: skipFetchRequestDrain
@@ -1016,6 +1024,7 @@ function createRuntimeHandler({
           requestId,
           route,
           timing,
+          finishDatabase: completionContext.finishDatabase,
           response: () => safeProtocolResponseSnapshot(req, res)
         });
         writer.observeTerminal(kind => observeProtocolResponse
@@ -1297,9 +1306,14 @@ function createRuntimeHandler({
     let writer = createResponseWriter(req, res, {
       onCloseAfterCurrent: () => markConnectionClosing(req)
     });
-    let execution = requests.run(async () => {
+    let state = databaseObservation?.scope();
+    let work = async () => {
       let errors = [];
-      let completionContext = { logger, reportedErrors: new Map() };
+      let completionContext = {
+        logger,
+        reportedErrors: new Map(),
+        finishDatabase: state && (() => databaseObservation.finish(state))
+      };
       try {
         await execute(req, res, writer, completionContext, options);
       } catch (error) {
@@ -1318,7 +1332,8 @@ function createRuntimeHandler({
         await reportRequestError(appContract, { ...completionContext, error, phase: 'response' });
         throw error;
       }
-    });
+    };
+    let execution = requests.run(() => state ? databaseObservation.run(state, work) : work());
 
     if (execution)
       return execution;
@@ -1501,10 +1516,13 @@ export async function createCricketRuntime(cricketApp, {
       baseUrl: appContract.baseUrl
     })
     : undefined;
+  let databaseObservation;
   let setup;
   let setupResult;
 
   try {
+    databaseObservation = createDatabaseObservation(db,
+      observability.enabled ? appContract.observability?.database : undefined);
     setupResult = appContract.setup ? await appContract.setup({
           app: appContract,
           db,
@@ -1599,6 +1617,7 @@ export async function createCricketRuntime(cricketApp, {
       middleware,
       protocolHosts,
       requests,
+      databaseObservation,
       fetchShutdownSignal: fetchShutdownController.signal
     });
     let app = Object.assign(handle, {
@@ -1611,6 +1630,7 @@ export async function createCricketRuntime(cricketApp, {
     let runtime = {
       app,
       contract: appContract,
+      databaseObservation,
       dependencies: setup.dependencies,
       handle,
       lifecycle,

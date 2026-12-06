@@ -31,3 +31,10 @@ Configure `onError` once for HTTP error reporting. Use
 body that should retain the original exception. Use status-specific schemas.
 For Sentry, request holds, and shutdown order, read
 [Errors and shutdown](references/errors-and-shutdown.md).
+
+## Database timings
+
+Enable observability.database for Cricket's own Knex connection. Read database
+counts and slow calls from terminal HTTP events or database.activity job events.
+Give an important query a stable queryName in Knex queryContext if its
+fingerprint alone won't help you find it. Avoid putting SQL or values in logs.
