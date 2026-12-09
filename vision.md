@@ -449,6 +449,8 @@ and skill. Put task-specific choices in the skills and deeper examples in the
 guides. When a public contract changes, update the skill or reference agents
 use for that work. Keep the links usable from an installed app.
 
+Database timing is opt-in on Cricket-owned Knex connections. The runtime reports query counts, round-trip and pool timings, and a bounded set of slow or failed calls through its existing observation events. Apps choose where those events go.
+
 ## What Cricket Is Not
 
 Cricket is not an ORM, generic backend platform, validation-only helper,

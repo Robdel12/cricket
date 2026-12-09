@@ -330,6 +330,7 @@ function validateResolvedDomains(domains) {
  *   Accepted request hosts. Functions may be async and must return true to allow a host.
  * @param {Function|object} [options.observability] - Awaited observers or a configuration object.
  * @param {Function} [options.observability.export] - Send individual events through a bounded background queue.
+ * @param {boolean|object} [options.observability.database] - Enable query and pool timings for the runtime's Knex connection.
  * @param {(request: object) => object} [options.responseHeaders]
  *   Default headers for normalized requests.
  * @param {(input: {request: object}) => object|undefined} [options.requestPolicy]

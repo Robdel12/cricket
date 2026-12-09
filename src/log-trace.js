@@ -42,6 +42,7 @@ function requestSummary(log) {
   let request = log.metadata?.request ?? {};
   let response = log.metadata?.response ?? {};
   let { jobName, jobRunId, parentJobRunId, envelopeId, attempt, availableAt } = log.metadata ?? {};
+  let database = log.metadata?.database;
   let parts = [
     log.time,
     log.level?.toUpperCase(),
@@ -49,6 +50,9 @@ function requestSummary(log) {
     routeNameFor(log),
     request.method,
     request.path,
+    database && 'queries=' + database.queryCount,
+    database && 'query-time=' + database.queryMs + 'ms',
+    database && 'pool-wait=' + database.poolWaitMs + 'ms',
     response.status ? `status=${response.status}` : undefined,
     jobName,
     jobRunId,

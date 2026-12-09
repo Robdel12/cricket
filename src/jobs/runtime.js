@@ -783,8 +783,10 @@ export async function startCricketWorker(cricketApp, {
       signal: claimLifecycle.signal
     });
 
+    let observation = runtime.databaseObservation;
+    let databaseScope = observation?.scope();
     try {
-      let result = await trace.span(`job.run ${job.name}`, runTrace => job.run({
+      let run = () => trace.span(`job.run ${job.name}`, runTrace => job.run({
         input: envelope.input,
         context: envelope.context,
         envelope,
@@ -797,6 +799,7 @@ export async function startCricketWorker(cricketApp, {
         jobs: jobsCapability,
         progress
       }));
+      let result = await (databaseScope ? observation.run(databaseScope, run) : run());
       let parsedResult = parseJobResult(job, result);
 
       let settlement = await driver.complete(envelope, parsedResult, {
@@ -842,6 +845,22 @@ export async function startCricketWorker(cricketApp, {
     } finally {
       claimLifecycle.abort();
       await heartbeat;
+      let database = databaseScope && observation.finish(databaseScope);
+      if (database) {
+        let activity = {
+          type: 'database.activity',
+          jobName: job.name,
+          jobRunId: jobRun.jobRunId,
+          requestId: jobRun.requestId,
+          database
+        };
+        try {
+          logger.info(activity.type, { database });
+        } catch {
+          // A diagnostics sink cannot change job settlement.
+        }
+        await replay.emit(activity);
+      }
     }
   }
 
