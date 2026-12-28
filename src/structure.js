@@ -202,6 +202,8 @@ export function domainNames(name) {
 
   if (!fileStem)
     throw new Error('Domain name is required');
+  if (/^[0-9]/.test(fileStem))
+    throw new Error('Domain names must start with a letter so the generated JavaScript exports are valid.');
 
   return {
     camelName: toCamelCase(fileStem),

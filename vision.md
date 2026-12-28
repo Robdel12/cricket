@@ -437,6 +437,7 @@ framework shape.
 The CLI should create structure and orientation, not product behavior.
 
 `cricket new domain` requires apps to select the files a domain actually needs.
+Domain names must start with a letter so the CLI can generate valid JavaScript exports.
 Its test scaffold is a visible todo until the app proves behavior through the
 HTTP or worker boundary.
 `cricket init` scaffolds the small app shell, project guidance, and local
