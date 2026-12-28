@@ -160,16 +160,31 @@ endpoints document wire formats but do not claim parsed response schemas.
 Proxy trust belongs to the native HTTP boundary. Defaults ignore forwarding;
 apps explicitly allow verified socket peers or CIDRs. Cricket validates authority
 and forwarded IP hops once, exposes plain peer/client facts, and stops the IP
-walk at the nearest untrusted hop. First-party protocol hosts consume those same
-facts, so a private Koa/provider mount cannot independently trust spoofed headers.
-Apps still own proxy deployment, header replacement, network access, and host
-allowlists. IP values stay out of automatic request snapshots.
+walk at the nearest untrusted hop. Cricket endpoints and protocol integrations
+use those same request facts. Apps own proxy deployment, header replacement,
+network access, and the list of accepted public hosts. The runtime rejects an
+empty configured host list and waits for an affirmative predicate decision.
+The Fetch request carries the validated authority. Integrations get client IP
+and proxy facts from Cricket's context. IP values stay out of automatic request
+snapshots.
+
+OAuth is an opt-in domain plugin. Cricket owns the authorization flow and
+token rules. Apps own user sign-in, consent, permissions, and the durable store.
+Atomic code exchange and token rotation keep each connection independent.
+OAuth verifies the configured origin's host and scheme using Cricket's
+normalized request facts. Public origins require HTTPS.
 
 Handler, middleware, and fallback return values are domain bodies by default.
 Only explicit, function-shaped Cricket response helpers control status,
 headers, cookies, redirects, streaming, and cleanup. This keeps domain objects
 from accidentally becoming transport instructions because they happen to have
 a field named `status` or `redirect`.
+
+A status-specific response map covers each handler result. An unlisted status
+must match a declared range or default, or Cricket rejects the response. Form
+parsing caps both bytes and field count, and collects repeated values in order.
+Route matching walks path segments and takes the rightmost valid separators
+for parameters that share a segment.
 
 Known-length file streams should preserve their byte metadata without loading
 an entire file into memory. The runtime verifies framing, retains backpressure,
@@ -308,8 +323,11 @@ materialization are atomic. Each attempt owns Cricket's lease, evidence, retry,
 and settlement writes. Cricket rejects stale coordination updates to those
 fields. Apps still own idempotency or attempt-awareness for product-side
 effects. The Redis driver retains envelopes, run state, events, attempt evidence, and
-schedule-slot ownership after completion or failure. Apps own retention
-windows and schedule cleanup. Cricket owns a safe removal capability that
+schedule-slot ownership after completion or failure. Apps can expire logs and
+spans sooner after successful completion. Keep recovery evidence for unfinished
+work and full diagnostics for failures. Apps own retention windows and schedule
+cleanup. Short-lived cron slot markers can keep schedulers from duplicating a
+run when an app removes the finished records promptly. Cricket owns a safe removal capability that
 accepts finished job IDs, verifies their status, and removes its internal Redis
 records without exposing key shapes.
 
@@ -340,8 +358,15 @@ should become a storage backend or observability product.
 
 Development logs should be easy to scan without an app-owned formatter. Pretty
 output leads with the event and useful request/job/span facts, followed by
-redacted metadata and full IDs. JSON remains the collection format; presentation
-must not change the envelope. `cricket trace` renders those logs.
+redacted metadata and full IDs. JSON remains the collection format. Keep an
+explicit link from HTTP to the job envelope so either the request ID or a job
+run ID can find the workflow in `cricket trace`. Jobs explicitly link work
+they start so scheduled jobs and their children can share a trace too.
+
+Keep exports off the request and worker completion paths. Deliver individual
+events through a bounded queue. A slow destination can lose telemetry without
+holding up product work or replacing the evidence that job recovery reads.
+Apps own the export client and its flush policy.
 
 HTTP reporting belongs at the runtime boundary. One `onError` hook receives
 original thrown errors and handled failures marked with `withError`. Responses
@@ -349,8 +374,9 @@ still obey their contracts. Request execution and later response cleanup are
 separate reporting phases, while retries and product failure policy remain with
 background jobs.
 
-Default logs and observer events exclude raw auth headers, cookies, query values,
-request/response bodies, `Set-Cookie` values, raw error objects, and open-ended
+Default logs and observer events use route templates and omit the raw path and
+query string. They exclude raw auth headers, cookies, request/response bodies,
+`Set-Cookie` values, raw error objects, and open-ended
 trace dumps. Optional reporting adapters add only bounded metadata and reuse
 app-owned SDKs. Apps own initialization,
 exception scrubbing, and flushing after HTTP work drains; shutdown hooks stop
@@ -422,6 +448,8 @@ Keep the generated `AGENTS.md` block short. It points to the right domain file
 and skill. Put task-specific choices in the skills and deeper examples in the
 guides. When a public contract changes, update the skill or reference agents
 use for that work. Keep the links usable from an installed app.
+
+Database timing is opt-in on Cricket-owned Knex connections. The runtime reports query counts, round-trip and pool timings, and a bounded set of slow or failed calls through its existing observation events. Apps choose where those events go.
 
 ## What Cricket Is Not
 

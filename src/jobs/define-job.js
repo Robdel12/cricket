@@ -153,7 +153,7 @@ export function isJobContract(value) {
  * await producer.jobs.enqueue(generateReport, { reportId, accountId });
  * ```
  *
- * Pass `runAt` or `delayMs` as a third argument to run it later.
+ * Pass `runAt` or `delayMs` as a third argument to run it later. Pass `requestId: request.id` for HTTP work or `parentJobRunId: jobRunId` for work started by a job. Both link to the [workflow trace](guide.md#follow-a-request).
  *
  * ## Start a worker
  *
@@ -241,7 +241,13 @@ export function isJobContract(value) {
  * }
  * ```
  *
- * It's execution history, not product state, so keep your real data in your own tables. You decide how long to keep history. Clean it up with `jobs.removeFinished(ids)`.
+ * Keep product data in your own tables and prune finished job history with `jobs.removeFinished(ids)`.
+ * For shorter-lived logs and spans from successful jobs, set `queues.redis.completedEvidenceTtlSeconds`
+ * on the worker. The clock starts at successful completion. Failed and unfinished jobs keep their
+ * diagnostics, and full record cleanup still applies.
+ * If you remove finished cron jobs soon after they run, set `queues.redis.finishedScheduleSlotTtlSeconds`
+ * on the runtime performing cleanup. The small slot marker can then outlive the job so another
+ * scheduler cannot materialize the same slot during that window.
  */
 /**
  * Define a Cricket background job contract.

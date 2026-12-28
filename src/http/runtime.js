@@ -22,6 +22,7 @@ import { resolveLogger } from '../logger.js';
 import { normalizeObservability } from '../observability.js';
 import { assertKnownOptions } from '../options.js';
 import { createDatabaseConnection } from '../persistence/database.js';
+import { createDatabaseObservation } from '../persistence/observability.js';
 import { bindPluginServices } from '../plugin.js';
 import { applyRules } from '../rule.js';
 import {
@@ -169,7 +170,12 @@ function setupDependenciesFor(setup, db) {
   };
 }
 
-function setupWithLifecycleCleanup(setup, lifecycleController, requests, fetchShutdownController) {
+function setupWithLifecycleCleanup(setup, {
+  lifecycleController,
+  requests,
+  fetchShutdownController,
+  closeObservability
+}) {
   let cleaning;
   return {
     ...setup,
@@ -181,7 +187,7 @@ function setupWithLifecycleCleanup(setup, lifecycleController, requests, fetchSh
         fetchShutdownController.abort(new Error('Cricket runtime is shutting down'));
       cleaning = (async () => {
         let errors = [];
-        for (let cleanup of [requests.idle, setup.cleanup]) {
+        for (let cleanup of [requests.idle, closeObservability, setup.cleanup]) {
           try {
             await cleanup?.();
           } catch (error) {
@@ -507,8 +513,7 @@ function closeUnsupportedProtocolSocket(req, socket, logger, event) {
   try {
     logger.warn('server.unsupported_protocol', {
       event,
-      method: req?.method,
-      url: req?.url
+      method: req?.method
     });
   } catch {
     // Unsupported protocol paths should never create a logging failure path.
@@ -656,7 +661,8 @@ function writeObservedResponse(writer, response, {
   timing,
   maxBodyBytes,
   declineRequestBody,
-  skipRequestDrain
+  skipRequestDrain,
+  finishDatabase
 }) {
   let onTerminal = createResponseTerminalObserver({
     logger,
@@ -665,6 +671,7 @@ function writeObservedResponse(writer, response, {
     requestId,
     route,
     timing,
+    finishDatabase,
     response: () => safeResponseSnapshot(response, {
       method: request.method
     })
@@ -707,18 +714,21 @@ function createResponseTerminalObserver({
   requestId,
   route,
   timing,
+  finishDatabase,
   response
 }) {
   return async kind => {
     let finished = kind === 'finished';
     let event = {
       requestId,
-      request: safeRequestSnapshot(request),
+      request: safeRequestSnapshot(request, route?.path),
       response: response(),
       route,
       terminal: true,
       timings: timing?.snapshot(finished ? 'finishMs' : 'closeMs')
     };
+    let database = finishDatabase?.();
+    if (database) event.database = database;
     logRuntimeEvent(logger, finished ? 'info' : 'warn', `http.response.${kind}`, event);
     await replay?.emit({ ...event, type: `response.${kind}` });
   };
@@ -752,7 +762,7 @@ async function reportRequestError(appContract, {
       error: safeErrorSnapshot(error),
       ...(handled ? { handled: true } : {}),
       method: baseRequest?.method,
-      path: baseRequest?.path
+      path: route?.path
     });
   } catch {
     // Error reporting must never prevent Cricket from sending the response.
@@ -776,7 +786,7 @@ async function reportRequestError(appContract, {
         error: safeErrorSnapshot(onErrorFailure),
         originalError: safeErrorSnapshot(error),
         method: baseRequest?.method,
-        path: baseRequest?.path
+        path: route?.path
       });
     } catch {
       // Keep the original response path intact.
@@ -795,6 +805,7 @@ function createRuntimeHandler({
   middleware,
   protocolHosts,
   requests,
+  databaseObservation,
   fetchShutdownSignal
 }) {
   let closingConnections = new WeakMap();
@@ -873,7 +884,7 @@ function createRuntimeHandler({
           error: safeErrorSnapshot(error),
           ...(handled ? { handled: true } : {}),
           requestId,
-          request: safeRequestSnapshot(observedRequest ?? baseRequest),
+          request: safeRequestSnapshot(observedRequest ?? baseRequest, route?.path),
           route
         }));
       }
@@ -885,6 +896,7 @@ function createRuntimeHandler({
       response = responseWithDefaultHeaders(response, defaultResponseHeaders);
       writeObservedResponse(writer, response, {
         ...observation,
+        finishDatabase: completionContext.finishDatabase,
         maxBodyBytes: maxBodyBytesFor(routeEndpoint),
         declineRequestBody,
         skipRequestDrain: skipFetchRequestDrain
@@ -941,7 +953,7 @@ function createRuntimeHandler({
         defaultResponseHeaders = normalizeHttpResponseHeaders(
           appContract.responseHeaders(policyRequest)
         );
-      assertAllowedHost(baseRequest, appContract.allowedHosts);
+      await assertAllowedHost(policyRequest, appContract.allowedHosts);
 
       if (unsupportedExpectation) {
         writeResponse(toHttpError(expectationFailed()), {
@@ -1012,6 +1024,7 @@ function createRuntimeHandler({
           requestId,
           route,
           timing,
+          finishDatabase: completionContext.finishDatabase,
           response: () => safeProtocolResponseSnapshot(req, res)
         });
         writer.observeTerminal(kind => observeProtocolResponse
@@ -1104,7 +1117,7 @@ function createRuntimeHandler({
           if (apiVersionNegotiation)
             logRuntimeEvent(routeLogger, 'info', 'http.api_version.resolved', versionMetadata);
           logRuntimeEvent(routeLogger, 'info', 'http.route.matched', {
-            request: safeRequestSnapshot(matchedRequest),
+            request: safeRequestSnapshot(matchedRequest, route.path),
             route,
             ...versionMetadata,
             ...deprecationMetadata(routeEndpoint)
@@ -1112,7 +1125,7 @@ function createRuntimeHandler({
           await emitObserved(observability, replay, () => ({
             type: 'route.matched',
             requestId,
-            request: safeRequestSnapshot(matchedRequest),
+            request: safeRequestSnapshot(matchedRequest, route.path),
             route,
             ...versionMetadata,
             ...deprecationMetadata(routeEndpoint)
@@ -1141,8 +1154,10 @@ function createRuntimeHandler({
                 apiVersion: apiVersionNegotiation.version
               } : {}),
               request: requestContextForMatchedRequest.request
-            })
+            }, { allowResponse: true })
           );
+          if (isHttpResponse(contextAfterBeforeBodyRules))
+            return applyDeprecationHeaders(contextAfterBeforeBodyRules, routeEndpoint.deprecation);
 
           if (routeEndpoint.fetch || routeEndpoint.rawBody ||
               !['GET', 'HEAD'].includes(matchedRequest.method.toUpperCase()))
@@ -1207,6 +1222,7 @@ function createRuntimeHandler({
 
             let response = await routeEndpoint.handle(parsedRequest, contextAfterBeforeBodyRules, {
               apiVersionNegotiation,
+              discardResponse: writer.discardResponse,
               timing
             });
 
@@ -1290,9 +1306,14 @@ function createRuntimeHandler({
     let writer = createResponseWriter(req, res, {
       onCloseAfterCurrent: () => markConnectionClosing(req)
     });
-    let execution = requests.run(async () => {
+    let state = databaseObservation?.scope();
+    let work = async () => {
       let errors = [];
-      let completionContext = { logger, reportedErrors: new Map() };
+      let completionContext = {
+        logger,
+        reportedErrors: new Map(),
+        finishDatabase: state && (() => databaseObservation.finish(state))
+      };
       try {
         await execute(req, res, writer, completionContext, options);
       } catch (error) {
@@ -1311,7 +1332,8 @@ function createRuntimeHandler({
         await reportRequestError(appContract, { ...completionContext, error, phase: 'response' });
         throw error;
       }
-    });
+    };
+    let execution = requests.run(() => state ? databaseObservation.run(state, work) : work());
 
     if (execution)
       return execution;
@@ -1418,7 +1440,9 @@ function createRuntimeHandler({
  * });
  * ```
  *
- * `beforeBodyRules` run before Cricket reads the body. Use them for auth, so a stranger can't make you store a 50 MB upload. When a limit comes from config, set it on the app with `requestBodyLimits`, keyed by the route's operation ID. Need the exact bytes, like for webhook signatures? Use `rawBody` instead.
+ * `beforeBodyRules` run before Cricket reads the body. Return a Cricket response from a rule to end the request without reading the body first. When a limit comes from config, set it on the app with `requestBodyLimits`, keyed by the route's operation ID. Need the exact bytes, like for webhook signatures? Use `rawBody` instead.
+ *
+ * URL-encoded forms have their own field limit. Cricket accepts up to 1,000 fields by default, counting each repeated value. Set `maxFormFields` on an endpoint when it needs a different limit. A form that exceeds it gets a 413. Request byte limits must be positive safe integers, including `rawBody.maxBytes` and `multipart.maxBytes`.
  *
  * ## Use a Fetch handler
  *
@@ -1427,6 +1451,7 @@ function createRuntimeHandler({
  * <!-- example examples/fetch-endpoint.js -->
  *
  * Fetch routes declare their statuses and content types in `fetchResponses`. Cricket checks those without buffering the body. Use a normal handler for parsed bodies, raw bodies, multipart uploads, and endpoint API versions.
+ * The Fetch request uses the validated host and omits forwarding headers. Use `context.request.clientIp` and the other normalized proxy facts for access checks.
  *
  * ## Run behind a proxy
  *
@@ -1435,6 +1460,8 @@ function createRuntimeHandler({
  * <!-- example examples/trusted-proxy.js -->
  *
  * Only listed peers can set the client IP, host, or protocol. Use your real proxy addresses, and have the proxy overwrite forwarded headers rather than pass them through.
+ *
+ * Set `allowedHosts` to the hostnames your app serves. A list must contain at least one host, RegExp, or predicate. Cricket awaits predicates and accepts the host when one returns `true`. Keep the backend listener private and set request size, rate, and timeout limits at the proxy. Use your configured public origin for links sent to users.
  *
  * ## Shut down cleanly
  *
@@ -1489,10 +1516,13 @@ export async function createCricketRuntime(cricketApp, {
       baseUrl: appContract.baseUrl
     })
     : undefined;
+  let databaseObservation;
   let setup;
   let setupResult;
 
   try {
+    databaseObservation = createDatabaseObservation(db,
+      observability.enabled ? appContract.observability?.database : undefined);
     setupResult = appContract.setup ? await appContract.setup({
           app: appContract,
           db,
@@ -1501,7 +1531,12 @@ export async function createCricketRuntime(cricketApp, {
           trace: createNoopTrace()
         }) : undefined;
     setup = setupDependenciesFor(normalizeSetupResult(setupResult), db);
-    setup = setupWithLifecycleCleanup(setup, lifecycleController, requests, fetchShutdownController);
+    setup = setupWithLifecycleCleanup(setup, {
+      lifecycleController,
+      requests,
+      fetchShutdownController,
+      closeObservability: observability.close
+    });
   } catch (error) {
     let errors = [error];
     try {
@@ -1582,6 +1617,7 @@ export async function createCricketRuntime(cricketApp, {
       middleware,
       protocolHosts,
       requests,
+      databaseObservation,
       fetchShutdownSignal: fetchShutdownController.signal
     });
     let app = Object.assign(handle, {
@@ -1594,6 +1630,7 @@ export async function createCricketRuntime(cricketApp, {
     let runtime = {
       app,
       contract: appContract,
+      databaseObservation,
       dependencies: setup.dependencies,
       handle,
       lifecycle,

@@ -105,6 +105,8 @@ function priorityScore(envelope) {
  *
  * @param {object} [options]
  * @param {object} [options.client] - Existing Redis client-like object.
+ * @param {number} [options.completedEvidenceTtlSeconds=0] - Seconds to keep logs and spans after success. Zero keeps them until cleanup.
+ * @param {number} [options.finishedScheduleSlotTtlSeconds=0] - Seconds to keep a cron slot marker after removing its finished job. Zero removes the marker with the job.
  * @param {string} [options.prefix='cricket:jobs'] - Redis key prefix.
  * @param {string[]} [options.queueNames] - Queue names to claim from.
  * @param {string} [options.url] - Redis URL used when no client is supplied.
@@ -113,11 +115,19 @@ function priorityScore(envelope) {
  */
 export async function createRedisQueueDriver({
   client,
+  completedEvidenceTtlSeconds = 0,
+  finishedScheduleSlotTtlSeconds = 0,
   prefix = 'cricket:jobs',
   queueNames = [],
   tls: tlsOptions,
   url
 } = {}) {
+  if (!Number.isSafeInteger(completedEvidenceTtlSeconds) || completedEvidenceTtlSeconds < 0)
+    throw new Error('Redis completedEvidenceTtlSeconds must be a nonnegative integer');
+
+  if (!Number.isSafeInteger(finishedScheduleSlotTtlSeconds) || finishedScheduleSlotTtlSeconds < 0)
+    throw new Error('Redis finishedScheduleSlotTtlSeconds must be a nonnegative integer');
+
   let ownsClient = !client;
   let redis = client ?? await createRedisSocketClient(url, tlsOptions);
   let waitRedis;
@@ -276,7 +286,9 @@ export async function createRedisQueueDriver({
       runKey(prefix, envelope.id),
       leaseKey(prefix, envelope.id),
       eventsKey(prefix, envelope.id),
-      duplicateKey ?? keyFor(prefix, 'unused', 'idempotency')
+      duplicateKey ?? keyFor(prefix, 'unused', 'idempotency'),
+      logsKey(prefix, envelope.id),
+      spansKey(prefix, envelope.id)
     ], [
       envelope.id,
       attempt,
@@ -285,7 +297,8 @@ export async function createRedisQueueDriver({
       JSON.stringify(value),
       JSON.stringify(event),
       duplicateKey ? 1 : 0,
-      recovering ? 1 : 0
+      recovering ? 1 : 0,
+      completedEvidenceTtlSeconds
     ]);
 
     return frozenPlain({
@@ -818,7 +831,8 @@ export async function createRedisQueueDriver({
           delayedKey(prefix)
         ], [
           id,
-          prefix
+          prefix,
+          finishedScheduleSlotTtlSeconds
         ]);
 
         if (result.status === 'removed')

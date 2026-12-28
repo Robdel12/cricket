@@ -37,6 +37,7 @@ function appWithTestObservability(app, testState) {
   return {
     ...app,
     observability: {
+      ...original,
       requestId(context) {
         return requestIdFromHeader(context)
           ?? original?.requestId?.(context)

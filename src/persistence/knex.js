@@ -87,6 +87,19 @@ async function parseReturnedRow(model, query, returning) {
  *
  * Cricket picks the environment from `CRICKET_DATABASE_ENV`, then `NODE_ENV`, then `defaultEnvironment`, and falls back to `development`. `cricket test` sets `NODE_ENV=test` for you.
  *
+ * ## Find slow queries
+ *
+ * Enable observability.database alongside an observer or exporter. Finished HTTP
+ * responses get database counts and timings. Jobs get a database.activity event.
+ * Connection acquisition and query round trips are measured separately. Totals
+ * add up work that can overlap. Cricket observes the Knex connection it creates.
+ *
+ * The default retains five slow or failed calls per request or job. Set
+ * slowQueryMs (100), slowPoolMs (50), or maxSamples (up to 10) in the options.
+ * Use maxSamples of 0 for totals only. Set a stable queryName with Knex
+ * queryContext to label a query. Cricket emits a fingerprint and timings.
+ * Query text, parameters, returned rows and database error messages stay private.
+ *
  * ## Write migrations
  *
  * Migrations live in `api/migrations/`. Make one with the CLI:

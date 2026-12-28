@@ -18,7 +18,7 @@ New here? You can [get a route running](guide.md#your-first-route) in a few minu
 
 ## Your first route
 
-Let's get a route running. You'll need Node 24 or newer and pnpm. In a few minutes you'll have a real endpoint that checks what comes in and what goes out.
+Let's get a route running. You'll need Node 24.22.3 or newer in the 24.x line, or Node 26.13.1 or newer, plus pnpm.
 
 ### Install Cricket
 
@@ -611,7 +611,9 @@ let upload = defineEndpoint({
 });
 ```
 
-`beforeBodyRules` run before Cricket reads the body. Use them for auth, so a stranger can't make you store a 50 MB upload. When a limit comes from config, set it on the app with `requestBodyLimits`, keyed by the route's operation ID. Need the exact bytes, like for webhook signatures? Use `rawBody` instead.
+`beforeBodyRules` run before Cricket reads the body. Return a Cricket response from a rule to end the request without reading the body first. When a limit comes from config, set it on the app with `requestBodyLimits`, keyed by the route's operation ID. Need the exact bytes, like for webhook signatures? Use `rawBody` instead.
+
+URL-encoded forms have their own field limit. Cricket accepts up to 1,000 fields by default, counting each repeated value. Set `maxFormFields` on an endpoint when it needs a different limit. A form that exceeds it gets a 413. Request byte limits must be positive safe integers, including `rawBody.maxBytes` and `multipart.maxBytes`.
 
 ### Use a Fetch handler
 
@@ -650,6 +652,7 @@ export let app = defineCricketApp({
 ```
 
 Fetch routes declare their statuses and content types in `fetchResponses`. Cricket checks those without buffering the body. Use a normal handler for parsed bodies, raw bodies, multipart uploads, and endpoint API versions.
+The Fetch request uses the validated host and omits forwarding headers. Use `context.request.clientIp` and the other normalized proxy facts for access checks.
 
 ### Run behind a proxy
 
@@ -658,9 +661,9 @@ Cricket ignores `X-Forwarded-*` headers by default. If a proxy you control sits 
 ```js title="examples/trusted-proxy.js"
 import { defineCricketApp, defineEndpoint, ok, startCricketApp } from '@robdel12/cricket';
 
-// This trusts a proxy on the same machine. Swap in your real proxy addresses,
-// and have the proxy overwrite forwarded headers. Being on a private network
-// isn't enough to trust a caller.
+// This trusts a proxy on the same machine. Keep the backend port private and
+// have the proxy overwrite forwarded headers. Use the peer addresses and
+// public hostnames from your deployment.
 export let app = defineCricketApp({
   name: 'Trusted proxy example',
   trustProxy: { peers: ['127.0.0.1', '::1'] },
@@ -685,6 +688,8 @@ await startCricketApp(app, { port: 4020, main: import.meta.url });
 ```
 
 Only listed peers can set the client IP, host, or protocol. Use your real proxy addresses, and have the proxy overwrite forwarded headers rather than pass them through.
+
+Set `allowedHosts` to the hostnames your app serves. A list must contain at least one host, RegExp, or predicate. Cricket awaits predicates and accepts the host when one returns `true`. Keep the backend listener private and set request size, rate, and timeout limits at the proxy. Use your configured public origin for links sent to users.
 
 ### Shut down cleanly
 
@@ -746,6 +751,19 @@ export let app = defineCricketApp({
 ```
 
 Cricket picks the environment from `CRICKET_DATABASE_ENV`, then `NODE_ENV`, then `defaultEnvironment`, and falls back to `development`. `cricket test` sets `NODE_ENV=test` for you.
+
+### Find slow queries
+
+Enable observability.database alongside an observer or exporter. Finished HTTP
+responses get database counts and timings. Jobs get a database.activity event.
+Connection acquisition and query round trips are measured separately. Totals
+add up work that can overlap. Cricket observes the Knex connection it creates.
+
+The default retains five slow or failed calls per request or job. Set
+slowQueryMs (100), slowPoolMs (50), or maxSamples (up to 10) in the options.
+Use maxSamples of 0 for totals only. Set a stable queryName with Knex
+queryContext to label a query. Cricket emits a fingerprint and timings.
+Query text, parameters, returned rows and database error messages stay private.
 
 ### Write migrations
 
@@ -985,6 +1003,7 @@ A few things to know:
 - `authMethods` on the app names your auth schemes. `auth` on a route says which ones it takes. This only documents auth. Your rules still enforce it.
 - `headers` parses the request headers you list and puts them in `input.headers`. Use lowercase names.
 - When a response `schema` and `serializer` are both set, the docs show the serializer's output. Internal fields like `internalNote` above stay out of the docs and out of the response.
+- When you set `responses`, every status your handler returns needs a declaration. Cricket uses the exact status first, then a range like `2XX`, then `default`. A shorthand `response` also counts as an exact declaration for the method's default status. An undeclared status produces a redacted 500.
 
 ### Custom types
 
@@ -1004,13 +1023,15 @@ The file includes every route you registered. Read through it before you share i
 
 ## Share domains with plugins
 
-Got a feature several apps need, like an admin panel or a support tool? Put its domains in a package and share them as a plugin.
-
-The trick is that the plugin doesn't touch your tables. It says what data it needs, and each app supplies that data from its own services.
+Put domains that several apps use in a package and share them as a plugin.
+Each app registers the plugin and supplies any services it needs.
 
 ### Write the plugin
 
-A plugin is a name, a schema, and some domains. The schema lists the service methods the plugin calls, with Zod input and output for each.
+Use `defineCricketPlugin` with a name and one or more named domains. Use the
+optional `schema` field to declare the app service methods your domains call.
+With `definePluginSchema`, give each method a Zod schema for its input and
+its return value.
 
 ```js
 import { defineCricketPlugin, definePluginSchema, z } from '@robdel12/cricket';
@@ -1040,9 +1061,13 @@ Keep `@robdel12/cricket` as a peer dependency so the plugin and app share one co
 
 ### Use it in an app
 
-Add the plugin to `plugins`, then supply the methods it needs from your own data:
+Import the plugin and add it to `defineCricketApp({ plugins: [...] })`. Cricket
+loads the app's domains first, then adds plugin domains in registration order.
+Here, the app's `listUsers` method maps its own account data to the plugin's
+expected shape.
 
 ```js
+import { defineCricketApp } from '@robdel12/cricket';
 import { superAdminPlugin } from '@acme/super-admin';
 
 export let app = defineCricketApp({
@@ -1066,119 +1091,54 @@ export let app = defineCricketApp({
 });
 ```
 
-Cricket checks at startup that every method exists, and it validates the input and output of each call. Plugin routes show up in `inspect` and OpenAPI like your own.
+Cricket checks at runtime setup that the methods named in the plugin schema
+exist. Each call passes one validated input value to the app method. Cricket
+awaits the result and validates it before returning it to the caller. Plugin
+routes show up in `cricket inspect` and OpenAPI alongside app routes.
 
 ### What stays with the app
 
-Plugins only add domains. They can't add middleware, run migrations, or decide who's allowed in. Your app owns auth, policy, and tables, including migrations for any model a plugin brings along. Shipping a UI too? Export it from a separate package entry and load it through your frontend build.
+The app owns middleware, access policy, and tables, including migrations for
+any models a plugin contributes. Plugin rules can call app services to check
+access. If the package also ships UI or styles, export them separately and
+import them through the app's frontend build.
 
 See the [plugin composition example](../examples/plugin-composition/app.js) for a full app with [its plugin](../examples/plugin-composition/plugin.js).
 
-## Host OAuth and OIDC
+## Host OAuth for MCP
 
-Need your API to be an OAuth or OpenID Connect provider, like for an MCP server? Cricket wraps the battle-tested [`oidc-provider`](https://github.com/panva/node-oidc-provider) package, and your app keeps control of accounts, consent, and storage.
+Use Cricket's OAuth plugin to let an MCP client connect to your API through
+your app's sign-in and consent flow.
 
-Install the optional packages first:
+Import `defineOAuthPlugin` from `@robdel12/cricket/oauth` and add
+`defineOAuthPlugin({ paths, serviceName: 'oauth' })` to the app's `plugins`.
+Set the plugin's `paths` for authorization, token exchange, revocation,
+JWKS, authorization discovery, resource discovery, and the browser
+interaction and consent page. Compose the `oauth` service with the public
+origin, issuer, resource, and app hooks when the
+app sets up its dependencies and domain services.
 
-```sh
-pnpm add oidc-provider koa koa-mount
-```
+Cricket serves authorization code with S256 PKCE and resource-bound opaque
+tokens. The app decides who can sign in, what a user can consent to, and how
+to check the user's current access. Use `createOAuthClients` for configured
+clients and Client ID Metadata Documents, and `fetchOAuthMetadata` for
+bounded requests to public HTTPS metadata.
+Public OAuth origins require HTTPS. Loopback origins can use HTTP for
+development. If your proxy terminates TLS, configure Cricket's trusted peers
+so requests match the public origin's host and scheme.
+A configured `allowClientMetadata` policy runs for each lookup, including
+cached documents. Confidential clients must use their registered auth method.
 
-### Create the host in setup
+The app supplies a durable store to `createOAuthAuthorization` and
+`createOAuthTokenService`. Run each store operation inside one database
+transaction. Lock the grant and credential before consuming a code or
+refresh token. Commit the consumed credential and its replacements together.
+Keep the consumed marker until the credential expires so replay can revoke
+the affected grant.
 
-`createOidcProviderHost` builds the provider. Return its `protocolHost` from setup so Cricket can route to it.
-
-```js title="examples/oidc-provider-host.js"
-import { createOidcProviderHost } from '@robdel12/cricket/oidc-provider';
-
-// Call this from your app's setup. You bring the storage adapter, clients,
-// keys, and a safe fetch for remote metadata.
-export async function createExampleOidcSetup({
-  origin,
-  adapter,
-  clients,
-  jwks,
-  cookieKeys,
-  csrfKey,
-  fetchOAuthMetadata
-}) {
-  let host = await createOidcProviderHost({
-    origin,
-    issuer: `${origin}/oauth`,
-    resource: `${origin}/mcp`,
-    csrfKey,
-    adapter,
-    clients,
-    jwks,
-    cookieKeys,
-    cookieNames: {
-      session: 'example_oauth_session',
-      interaction: 'example_oauth_interaction',
-      resume: 'example_oauth_resume'
-    },
-    paths: {
-      providerMount: '/oauth',
-      resourceMetadata: '/.well-known/oauth-protected-resource/mcp',
-      authorizationMetadata: '/.well-known/oauth-authorization-server/oauth',
-      interaction: '/api/oauth-interactions',
-      interactionLanding: '/mcp/authorize'
-    },
-    resourceScopes: ['read'],
-    scopesSupported: ['read'],
-    bearerMethodsSupported: ['header'],
-    browserCredentialCookie: 'access_token',
-    fetch: fetchOAuthMetadata
-  });
-
-  return {
-    protocolHosts: [host.protocolHost],
-    dependencies: { oidcHost: host }
-  };
-}
-
-// Call this from your app's services function, once your domain services exist.
-export function bindExampleOidcPolicy(host, oauthServices) {
-  host.bind({
-    authorizeRequest: facts => oauthServices.authorizeRequest(facts),
-    authorizeRevocation: facts => oauthServices.authorizeRevocation(facts),
-    withRequest: (facts, run) => oauthServices.withProtocolRequest(facts, run),
-    resolveAccount: facts => oauthServices.resolveAccount(facts),
-    deleteGrantArtifacts: facts => oauthServices.deleteGrantArtifacts(facts),
-    prepareInteraction: facts => oauthServices.prepareInteraction(facts),
-    consentDetails: facts => oauthServices.consentDetails(facts),
-    decideConsent: facts => oauthServices.decideConsent(facts),
-    allowClientMetadata: facts => oauthServices.allowClientMetadata(facts),
-    allowClient: facts => oauthServices.allowClient(facts)
-  });
-}
-```
-
-Then bind your policy hooks from the app's `services` function, once your domain services exist:
-
-```js
-export let app = defineCricketApp({
-  baseUrl: import.meta.url,
-  domains: './domains',
-  setup: ({ db }) => createExampleOidcSetup({ adapter: createOAuthAdapter({ db }), ...oauthConfig }),
-  services({ dependencies, services }) {
-    bindExampleOidcPolicy(dependencies.oidcHost, services.oauth);
-    return services;
-  }
-});
-```
-
-### What your hooks decide
-
-The hooks get plain, validated facts. They never see Koa contexts or raw requests.
-
-- `withRequest(facts, run)` is your transaction. Await `run()` inside it so provider reads and your writes commit together.
-- `prepareInteraction`, `consentDetails`, and `decideConsent` drive your consent screen.
-- `resolveAccount` checks the account and grant every time a token is used.
-- `authorizeRequest` and `authorizeRevocation` can reject or rate-limit before the provider does any work.
-
-### What stays with the app
-
-Cricket handles the protocol and its routes. You own client registration, storage, sessions, scopes, and the consent UI. The provider uses the same [trusted proxy](guide.md#serve-http) settings as the rest of your app, so HTTPS redirects and secure cookies work behind a proxy.
+Test the browser consent and token flow over HTTP with your database. Cover
+concurrent redemption, rejected exchanges, refresh rotation, and revocation.
+Verify that revoking a connection leaves other connections working.
 
 ## Model domain state
 
@@ -1309,7 +1269,7 @@ let producer = await createCricketJobs({
 await producer.jobs.enqueue(generateReport, { reportId, accountId });
 ```
 
-Pass `runAt` or `delayMs` as a third argument to run it later.
+Pass `runAt` or `delayMs` as a third argument to run it later. Pass `requestId: request.id` for HTTP work or `parentJobRunId: jobRunId` for work started by a job. Both link to the [workflow trace](guide.md#follow-a-request).
 
 ### Start a worker
 
@@ -1422,7 +1382,13 @@ export async function up(db) {
 }
 ```
 
-It's execution history, not product state, so keep your real data in your own tables. You decide how long to keep history. Clean it up with `jobs.removeFinished(ids)`.
+Keep product data in your own tables and prune finished job history with `jobs.removeFinished(ids)`.
+For shorter-lived logs and spans from successful jobs, set `queues.redis.completedEvidenceTtlSeconds`
+on the worker. The clock starts at successful completion. Failed and unfinished jobs keep their
+diagnostics, and full record cleanup still applies.
+If you remove finished cron jobs soon after they run, set `queues.redis.finishedScheduleSlotTtlSeconds`
+on the runtime performing cleanup. The small slot marker can then outlive the job so another
+scheduler cannot materialize the same slot during that window.
 
 ## Follow a request
 
@@ -1450,6 +1416,7 @@ logger.info('project.created', { projectId: project.id });
 ```
 
 Cricket redacts fields that look like secrets, like `authorization`, `cookie`, `password`, and `token`.
+Automatic request logs and observer events use the matched route template. They report whether a query was present and omit the original path and query string.
 
 ### Tracing
 
@@ -1459,11 +1426,97 @@ Wrap the slow or important bits in a span:
 let project = await trace.span('projects.find', { slug }, () => services.projects.findBySlug(slug));
 ```
 
-Then pull one request's timeline out of your JSON logs:
+When a request queues work, pass `{ requestId: request.id }` to `jobs.enqueue`. Cricket saves that link on the envelope. Pass the app logger to the producer to include the enqueue event in your JSON logs.
+
+```js title="examples/request-job-trace.js"
+import {
+  createCricketJobs,
+  createCricketLogger,
+  createLocalQueueDriver,
+  defineCricketApp,
+  defineEndpoint,
+  defineJob,
+  localQueue,
+  respond,
+  startCricketApp,
+  startCricketWorker,
+  z
+} from '@robdel12/cricket';
+
+let publishReport = defineJob({
+  name: 'reports.publish',
+  input: z.object({ reportId: z.string() }),
+  queue: localQueue({ name: 'reports' }),
+  run: ({ input }) => ({ published: input.reportId })
+});
+
+let renderReport = defineJob({
+  name: 'reports.render',
+  input: z.object({ reportId: z.string() }),
+  queue: localQueue({ name: 'reports' }),
+  async run({ input, trace, jobs, jobRunId, requestId }) {
+    let report = await trace.span('reports.renderDocument', () => ({ reportId: input.reportId }));
+    await jobs.enqueue(publishReport, report, { parentJobRunId: jobRunId, requestId });
+    return report;
+  }
+});
+
+let logger = createCricketLogger();
+let driver = createLocalQueueDriver();
+let producer = await createCricketJobs({ queues: { driver }, logger });
+
+let requestReport = defineEndpoint({
+  method: 'POST',
+  path: '/reports',
+  body: z.object({ reportId: z.string() }),
+  async handler({ input, request, trace }) {
+    let { envelope } = await trace.span('reports.enqueue', () =>
+      producer.jobs.enqueue(renderReport, input.body, { requestId: request.id })
+    );
+    return respond(202, { jobId: envelope.id });
+  }
+});
+
+let app = defineCricketApp({
+  domains: [{ name: 'reports', endpoints: [requestReport], jobs: [renderReport, publishReport] }],
+  logger
+});
+let worker = await startCricketWorker(app, { queues: { driver } });
+
+try {
+  let server = await startCricketApp(app, { host: '127.0.0.1', port: 0 });
+  try {
+    let response = await fetch(new URL('/reports', server.origin), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reportId: 'r1' })
+    });
+    if (response.status !== 202)
+      throw new Error(`Report enqueue failed with status ${response.status}`);
+    await response.json();
+    await worker.drain();
+  } finally {
+    await server.stop();
+  }
+} finally {
+  await worker.cleanup();
+}
+```
+
+A job can link work it starts by passing `parentJobRunId: jobRunId` to `jobs.enqueue`. Pass its `requestId` too when there is one. This also connects scheduled jobs to their children when there is no HTTP request.
+
+Run the example and save its JSON logs. Use the request ID or any linked `jobRunId` from `job.started` to read the same workflow.
 
 ```sh
-docker logs api | pnpm exec cricket trace req_123
+node examples/request-job-trace.js > cricket.log
+pnpm exec cricket trace <id> < cricket.log
 ```
+
+### Export events
+
+Set `observability: { export: sendEvent }` on the app to send request, span, and worker events to your own client. Use `cricket inspect` to check whether exports are enabled. Cricket queues up to 256 waiting events per runtime and sends them one at a time. It drops new events when the queue is full. Shutdown clears the queue without waiting for exports. Flush your client in app cleanup if it manages its own buffer.
+
+Export callbacks receive individual immutable events without replay or app services. Do asynchronous I/O in the callback and keep synchronous work small. Use `observe` when you need an awaited callback or the terminal replay in a test.
 
 ### Reporting errors
 
