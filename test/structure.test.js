@@ -198,6 +198,16 @@ describe('Cricket CLI', () => {
     ]);
   });
 
+  it('rejects numeric domain prefixes before writing invalid JavaScript', async t => {
+    let root = await tempRoot();
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+    await assert.rejects(execFileAsync(process.execPath, [
+      'bin/cricket.js', 'new', 'domain', '2fa', root, '--with', 'all'
+    ]), { stderr: /Domain names must start with a letter/ });
+    assert.deepEqual(await fs.readdir(root), []);
+  });
+
   it('rejects invalid domain file selections', async () => {
     let root = await tempRoot();
     let invalidSelections = [

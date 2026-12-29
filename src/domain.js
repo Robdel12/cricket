@@ -299,7 +299,7 @@ async function listDomainFolders(rootPath) {
  *
  * Each file has one job, and the suffix says what it is. Cricket loads files by suffix, so there's nothing to register. Start small and add files when the feature needs them. A domain can also have `*.normalizers.js` for outside data, `*.machine.js` for state, and `*.jobs.js` for background work.
  *
- * Let the CLI make the files for you:
+ * Start the domain name with a letter. Cricket uses it to name the JavaScript exports in the files it creates.
  *
  * ```sh
  * pnpm exec cricket new domain projects api/domains --with model,validations,serializers,service,rules,routes,test

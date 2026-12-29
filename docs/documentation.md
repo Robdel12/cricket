@@ -25,7 +25,29 @@ Restart the dev server after editing source comments. If code blocks look unstyl
 
 ## Versions and publishing
 
-Next builds from `main`. A published GitHub release builds from its exact tag, which has to match the version in `package.json`. The release gets a `cricket-docs-<tag>.tar.gz` asset with its HTML, search index, and commit info. Keep that asset with the release. To change published docs, cut a new version.
+Next builds from `main`. Each GitHub release gets its own npm package and a frozen copy of the docs.
+
+1. Commit the version in `package.json` and merge it into `main`. Run `pnpm run test:package` to try the npm tarball in a fresh app.
+2. Publish a GitHub release at that commit. Use the matching tag, like `v0.1.0`. For a version like `v0.2.0-rc.1`, check **Set as a pre-release**. Stable releases go to npm's `latest` tag and prereleases go to `next`.
+3. The Release workflow checks the tagged commit, audits dependencies, runs the tests and builds the docs. It publishes the same tarball the fresh app installed, then attaches `cricket-docs-<tag>.tar.gz` to the release.
+
+If a step fails after publishing, rerun the workflow. It skips npm when the published tarball matches byte for byte. If the contents differ, cut a new version. Keep the docs archive attached so older links keep working.
+
+### First npm release
+
+If the package doesn't exist yet, publish the first version from a clean, tested checkout of the release commit. Use the same Node 24 and npm versions as CI. Save the tested tarball outside the checkout.
+
+```sh
+release_dir=$(mktemp -d)
+pnpm run test:package "$release_dir/cricket.tgz"
+npm publish "$release_dir/cricket.tgz" --access public
+```
+
+Publish the matching GitHub release so the workflow can verify the package and attach the docs.
+
+Before the first automated publish, configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for `Robdel12/cricket`, workflow `release.yml`, with permission to publish. Do this within two days of the first automated publish. A run that skips an existing version won't validate the connection.
+
+### Hosting the docs
 
 The Docs workflow downloads those archives and puts them next to Next. The homepage opens the latest stable release, or Next until there is one. Prereleases show up in the version picker. Each version has its own search, and switching versions takes you to that version's homepage.
 

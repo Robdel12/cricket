@@ -4,6 +4,18 @@
   "type": "module",
   "description": "Node APIs that explain themselves.",
   "license": "MIT",
+  "keywords": [
+    "api",
+    "framework",
+    "node",
+    "http",
+    "zod",
+    "openapi",
+    "contracts",
+    "functional",
+    "domain-driven",
+    "agents"
+  ],
   "packageManager": "pnpm@11.3.0",
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
@@ -37,7 +49,8 @@
     "docs:test": "pnpm --filter cricket-docs test",
     "test": "node bin/cricket.js test",
     "test:redis": "node test-support/run-redis-tests.js",
-    "check": "node --check bin/*.js src/*.js src/**/*.js test/*.test.js test/fixtures/*.js test-support/*.js integration/*.js fixtures/**/*.js examples/*.js",
+    "test:package": "node test-support/test-package.js",
+    "check": "node test-support/check-syntax.js",
     "prepublishOnly": "pnpm run check && pnpm test"
   },
   "repository": {
@@ -53,7 +66,7 @@
   },
   "dependencies": {
     "busboy": "^1.6.0",
-    "cron-parser": "^5.5.0",
+    "cron-parser": "^5.10.1",
     "jose": "^6.2.17",
     "knex": "^3.2.10",
     "xstate": "6.0.0-beta.3",

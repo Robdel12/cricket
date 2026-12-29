@@ -166,7 +166,14 @@ describe('explicit trusted proxy peers', () => {
   });
 
   it('rejects invalid trusted protocol rather than falling back to HTTP', async () => {
-    let response = await request(await proxyApp(loopback)).get('/facts').set('X-Forwarded-Proto', 'javascript');
-    assert.equal(response.status, 400);
+    let app = await proxyApp(loopback);
+    let response = await request(app).get('/facts').set('X-Forwarded-Proto', 'javascript');
+    assert.equal(response.status, 400, JSON.stringify(response.body));
+    assert.equal(response.body.error.message, 'Invalid x-forwarded-proto header');
+
+    let wire = await rawHttpResponse(app,
+      'GET /facts HTTP/1.1\r\nHost: direct.test\r\nX-Forwarded-Proto: javascript\r\nConnection: close\r\n\r\n');
+    assert.match(wire, /^HTTP\/1\.1 400/);
+    assert.match(wire, /Invalid x-forwarded-proto header/);
   });
 });

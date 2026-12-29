@@ -13,7 +13,7 @@ app loads. Use the actual entry path for the project.
 
 - Put product contracts in domains. Reserve `architecture: 'manual'` for
   migrating an existing app.
-- Scaffold only the files you need. For a basic endpoint, run
+- Start domain names with a letter. Scaffold only the files you need. For a basic endpoint, run
   `pnpm exec cricket new domain projects api/domains --with validations,service,routes,test`.
   Replace the test todo with a real behavior test.
 - Give `defineEndpoint` explicit `params`, `query`, `headers`, and `body`

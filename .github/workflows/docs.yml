@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   workflow_run:
-    workflows: [Release documentation]
+    workflows: [Release]
     types: [completed]
   workflow_dispatch:
 
@@ -29,13 +29,11 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '>=24.22.3 <25'
-      - run: |
-          corepack enable
-          corepack prepare pnpm@11.3.0 --activate
-          pnpm install --frozen-lockfile
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - run: pnpm install --frozen-lockfile
       - run: pnpm docs:build
       - name: Download released docs
         env:

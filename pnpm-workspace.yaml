@@ -8,3 +8,8 @@ overrides:
   node-gyp>undici: ^6.29.1
   superagent>form-data: ^4.0.6
   superagent>qs: ^6.16.1
+  node-gyp>tar: ^8.2.2
+  sqlite3>tar: ^8.2.2
+  svgo>css-what: ^8.1.0
+  css-select>css-what: ^8.1.0
+  css-select>domutils: ^4.1.2
