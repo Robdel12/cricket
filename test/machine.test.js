@@ -82,6 +82,18 @@ test('validates event payloads, returns plain facts and resumes a saved workflow
   assert.equal((await nextVersion.restore(migrated)).value, 'inReview');
 });
 
+test('checkpoint status must agree with the chart when saving and restoring', async () => {
+  let context = { title: 'Storm report' };
+  let inconsistent = reportPublication.machine.resolveState({ value: 'publishing', context, status: 'done' });
+  await assert.rejects(reportPublication.persist(inconsistent), /state value requires status active/);
+
+  let published = reportPublication.machine.resolveState({ value: 'published', context });
+  let checkpoint = await reportPublication.persist(published);
+  assert.equal((await reportPublication.restore(checkpoint)).status, 'done');
+  await assert.rejects(reportPublication.restore({ ...checkpoint, value: 'publishing' }), /state value requires status active/);
+  await assert.rejects(reportPublication.restore({ ...checkpoint, status: 'active' }), /state value requires status done/);
+});
+
 test('accepts acknowledgements and rejects effects that require a live runtime', async () => {
   let delivered = [];
   let contract = defineMachine(createMachine({
