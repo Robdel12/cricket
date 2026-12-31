@@ -122,7 +122,9 @@ function resultFor(machine, [snapshot, effects]) {
  * - Lock the row or use a conditional write when two events could land at once.
  * - Have HTTP and jobs call the same service. Check that a job attempt still owns the work before accepting a late result.
  *
- * If your state needs more than a status column, `persist(snapshot)` gives you a JSON checkpoint and `restore(checkpoint)` reads it back. When you change a stored chart, bump its `version` and migrate old checkpoints with `machineVersions`.
+ * If your state needs more than a status column, `persist(snapshot)` gives you a JSON checkpoint and `restore(checkpoint)` reads it back. Both reject a checkpoint if its `active` or `done` status disagrees with the chart. For example, a report that's still publishing can't be `done`.
+ *
+ * When you change a stored chart, bump its `version` and migrate old checkpoints with `machineVersions`.
  *
  * `pnpm exec cricket new domain reports api/domains --with machine,service` scaffolds the files, and `cricket inspect` lists each machine's states and events.
  */
@@ -149,6 +151,16 @@ export function defineMachine(machine) {
   let invalidCheckpoint = result =>
     new Error(`Invalid checkpoint for machine ${machine.id} version ${machine.version}`, { cause: result.issues });
 
+  async function parseCheckpoint(checkpoint) {
+    let parsed = await parseStandard(persistedSchema, checkpoint, invalidCheckpoint);
+    if (parsed.status === 'active' || parsed.status === 'done') {
+      let { status } = machine.resolveState({ value: parsed.value });
+      if (parsed.status !== status)
+        throw new Error(`Invalid checkpoint for machine ${machine.id} version ${machine.version}: state value requires status ${status}`);
+    }
+    return parsed;
+  }
+
   async function initial(input) {
     let schema = machine.schemas.input;
     let parsed = schema ? await parseStandard(schema, input, validationFailed) : input;
@@ -171,7 +183,7 @@ export function defineMachine(machine) {
     let entries = Object.entries(machine.getPersistedSnapshot(snapshot))
       .filter(([, value]) => value !== undefined);
     let checkpoint = json.parse(Object.fromEntries(entries));
-    await parseStandard(persistedSchema, checkpoint, invalidCheckpoint);
+    await parseCheckpoint(checkpoint);
     return frozenPlain(checkpoint);
   }
 
@@ -179,7 +191,7 @@ export function defineMachine(machine) {
     let data = structuredClone(json.parse(checkpoint));
     if (data?.machine?.id !== machine.id || data.machine.version !== machine.version)
       throw new Error(`Expected a checkpoint for machine ${machine.id} version ${machine.version}`);
-    let parsed = await parseStandard(persistedSchema, data, invalidCheckpoint);
+    let parsed = await parseCheckpoint(data);
     assertNoPendingWork(machine, parsed);
     let snapshot = restoreActor(machine, parsed).getSnapshot();
     assertSnapshot(machine, snapshot);

@@ -282,7 +282,8 @@ reach the same decision through an explicitly imported machine in a service.
 
 Services own the read and write around each decision. App rows are enough
 when they contain the full state. Versioned XState checkpoints preserve
-history and context for charts that need them. Apps own transactions,
+history and context for charts that need them. Cricket checks the chart to
+decide whether a saved state can be active or done. Apps own transactions,
 concurrency, migrations, and any durable event or outbox records. Cricket
 Jobs handles asynchronous work and can return a result as another machine
 event.

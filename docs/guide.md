@@ -1219,7 +1219,9 @@ await reports.save(result.snapshot, result.emitted);
 - Lock the row or use a conditional write when two events could land at once.
 - Have HTTP and jobs call the same service. Check that a job attempt still owns the work before accepting a late result.
 
-If your state needs more than a status column, `persist(snapshot)` gives you a JSON checkpoint and `restore(checkpoint)` reads it back. When you change a stored chart, bump its `version` and migrate old checkpoints with `machineVersions`.
+If your state needs more than a status column, `persist(snapshot)` gives you a JSON checkpoint and `restore(checkpoint)` reads it back. Both reject a checkpoint if its `active` or `done` status disagrees with the chart. For example, a report that's still publishing can't be `done`.
+
+When you change a stored chart, bump its `version` and migrate old checkpoints with `machineVersions`.
 
 `pnpm exec cricket new domain reports api/domains --with machine,service` scaffolds the files, and `cricket inspect` lists each machine's states and events.
 
